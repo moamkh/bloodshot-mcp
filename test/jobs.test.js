@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -207,7 +207,7 @@ test("resolves nonstandard Git Bash and runs one job at a time with exact argume
   assert.equal(prepared.length, 1);
   assert.equal(manager.getStatus(first.jobId).progress.percent, 40);
   const request = calls[0];
-  assert.equal(request.executable, bashPath);
+  assert.equal(request.executable, await realpath(bashPath));
   assert.deepEqual(request.args.slice(0, 4), ["--noprofile", "--norc", "scripts/bloodshot", "build"]);
   assert.equal(request.args[4], "demo");
   assert.equal(request.cwd, prepared[0].cwd);

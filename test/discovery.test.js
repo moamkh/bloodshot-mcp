@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -185,7 +185,7 @@ test("Git Bash resolves from a real mingw64 Git executable on PATH", async (t) =
     ProgramFiles: path.join(data.root, "missing-program-files"),
     "ProgramFiles(x86)": path.join(data.root, "missing-program-files-x86"),
     PATH: path.join(gitRoot, "mingw64", "bin"),
-  }), bash);
+  }), await realpath(bash));
 });
 
 test("real Celadon, Copper Relay, and Precision forms expose their static controls", async (t) => {
@@ -271,7 +271,7 @@ test("launcher spawn uses fixed argv, shell false, and a scrubbed compiler envir
   assert.equal(result.stdout, "copper_relay\n");
   assert.deepEqual(observed.args, ["--noprofile", "--norc", "scripts/bloodshot", "list", "--names"]);
   assert.equal(observed.options.shell, false);
-  assert.equal(observed.options.cwd, data.engineRoot);
+  assert.equal(observed.options.cwd, await realpath(data.engineRoot));
   assert.equal(observed.options.env.BLOOD_JOBS, "1");
   assert.equal(observed.options.env.BLOOD_THREADS, "2");
   assert.equal(observed.options.env.BLOOD_CACHE_DIR, path.join(data.root, "cache", "blood"));
