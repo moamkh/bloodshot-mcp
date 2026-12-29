@@ -2,6 +2,13 @@
   "name": "bloodshot-mcp",
   "version": "0.3.0",
   "private": true,
+  "description": "Unofficial Windows-first MCP server for local Bloodshot film projects, assets, builds, previews, renders, and QA",
+  "license": "MIT",
+  "author": "Bloodshot MCP contributors",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/moamkh/bloodshot-mcp.git"
+  },
   "type": "module",
   "engines": {
     "node": ">=22.16.0 <23"

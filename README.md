@@ -1,82 +1,122 @@
 # Bloodshot MCP
 
-Bloodshot MCP is a local Windows bridge between an MCP client and a pinned Bloodshot engine. It provides project, asset, film, build, preview, render, and QA tools. The engine runs native code. It is not a sandbox.
+Bloodshot MCP is an unofficial, independent, Windows-first MCP server for [Bloodshot](https://github.com/anomalyco/bloodshot). Its 15 tools let an MCP client inspect environments, films, and glTF 2.0 assets, search the local engine API catalog, create and revise film projects, import models, build and verify native source, render previews and final videos, run QA, and manage asynchronous jobs.
 
-## Prerequisites
+The server runs locally and executes native engine code with the server user's permissions. It is not a sandbox.
 
-- Windows x64.
-- Node.js 22.16 or newer in the Node.js 22 series, with npm.
-- Git for Windows and PowerShell.
-- LLVM 19 or newer, including Clang, LLD, LLVM binary utilities, and x86_64 compiler-rt.
-- A separate MSVC x64 toolset and Windows 10/11 SDK installation.
-- A pinned Bloodshot engine for engine operations.
+<img src="examples/precision.png" alt="Exploded precision rotor and bearing assembly rendered by Bloodshot" width="640" height="360">
 
-Install LLVM and the Microsoft build prerequisites separately. Setup can use an existing `E:\BloodShot\tools\llvm\bin\clang.exe`. It does not download LLVM.
+*Precision, frame f108 at 640×360, rendered with CPU tracing at 8 samples per pixel.*
 
-## Setup
+[Example guide](examples/README.md) · [Film source](examples/precision.blood) · [Silent 9-second MP4](examples/precision.mp4) · [Validation report](docs/assessment.md)
 
-From the package directory:
+## Quick start
+
+The package build and test suite use local fixtures. They do not require a Bloodshot engine, LLVM, MSVC, or a Windows SDK. Use Node.js 22.16 or newer in the Node.js 22 series, npm, and Git for Windows.
+
+From PowerShell, create a new parent directory and clone the package into it.
 
 ```powershell
-powershell.exe -NoProfile -File .\scripts\setup-windows.ps1
+New-Item -ItemType Directory -Path E:\BloodShot
+Set-Location E:\BloodShot
+git clone https://github.com/moamkh/bloodshot-mcp.git
+Set-Location E:\BloodShot\bloodshot-mcp
+npm.cmd ci --ignore-scripts
+npm.cmd run build
+npm.cmd test
 ```
 
-The default path is local to the package and its sibling directories. It runs:
+Run these commands from the package root. `npm.cmd test` builds the package again before running the tests. On this engine-free path, `npm.cmd run doctor` is expected to report missing native prerequisites until an engine and toolchain are installed.
+
+The sibling layout keeps the package, optional engine, projects, and caches together.
 
 ```text
-npm ci --ignore-scripts
-npm run build
-npm run doctor
+E:\BloodShot\
+  bloodshot-mcp\
+  engine\
+  workspace\
+    inbox\
+    projects\
+  cache\
+    temp\
+    npm\
+    blood\
+  tools\
+    llvm\
+      bin\clang.exe
 ```
 
-It creates sibling `cache\temp`, `cache\npm`, `cache\blood`, `workspace`, and `workspace\inbox` directories. Environment variables apply only to the setup process. It does not install global packages or change global environment settings. `npm run doctor` returns a nonzero exit if required diagnostics are missing. Read its output rather than ignoring it.
+## Install the native engine
 
-To create a dedicated engine, use:
+Native discovery, builds, verification, rendering, and QA need the additional Windows toolchain described in the [Windows guide](docs/windows.md). Git Bash, LLVM 19 or newer, an MSVC x64 C++ toolset, and a Windows 10/11 SDK are separate prerequisites.
+
+After installing them, run this command from the package root in PowerShell.
 
 ```powershell
 powershell.exe -NoProfile -File .\scripts\setup-windows.ps1 -InstallEngine
 ```
 
-This option clones `https://github.com/anomalyco/bloodshot.git` into a fresh sibling `engine` directory, checks out commit `439d6419788dd38d121fed7fe892aa8db1f43a65` with `core.autocrlf=false`, invokes the upstream Windows setup, and warms API discovery with up to three results for `Scene3D.diffuser`. That API is a lighting method, not a model. It refuses to use an existing engine path and never updates or repairs a primary checkout. The engine option downloads large dependencies. The default package setup does not invoke it.
+`-InstallEngine` always requires a fresh sibling `engine` path, even when `BLOODSHOT_ROOT` is set. It clones Bloodshot, checks out commit `439d6419788dd38d121fed7fe892aa8db1f43a65`, runs the pinned upstream setup, and warms the local API catalog. It refuses to modify an existing engine directory.
 
-See [Windows setup and troubleshooting](docs/windows.md) before installing the engine.
+Engine setup downloads large dependencies and can take substantial time and disk space. That installation and catalog warm-up time is separate from later project build and render time. Rendering cost depends on dimensions, frame count, samples per pixel, scene complexity, and trace mode.
 
-## Connect a client
+To reuse an existing engine, run setup without `-InstallEngine`. Setup honors fully qualified `BLOODSHOT_ROOT` and `BLOODSHOT_WORKSPACE` overrides, or uses the sibling paths when they are unset. It does not clone the engine or warm the catalog in this mode. See [existing engine setup](docs/windows.md#existing-engine-without--installengine).
 
-For the ChatGPT desktop app, open **Settings / MCP servers / Add server**, choose **STDIO**, and configure:
+## Try it
+
+With the native engine configured and the package built, run this fresh-project tutorial from the package root:
+
+```sh
+node examples/preview.mjs ceramic
+```
+
+It builds once, performs two clean 48-frame verifications, renders the f23 lighting/material pair at 640×360 and 16 spp, and runs PNG QA. It does not start a final render.
+
+| Gloss | Satin |
+| --- | --- |
+| [![Celadon gloss lighting preview](examples/ceramic-gloss.png)](examples/ceramic-gloss.png) | [![Celadon satin lighting preview](examples/ceramic-satin.png)](examples/ceramic-satin.png) |
+
+*Both PNGs passed QA with zero warnings and were byte-identical across repeated tutorial runs. Measured on Windows 11 Pro x64 build 26300, Core i3-12100, 32 GB RAM, and Intel UHD Graphics 730 driver 32.0.101.7085; see the [example guide](examples/README.md) for the full toolchain.*
+
+## Connect an MCP client
+
+Configure a stdio server with this command and use the package directory as its working directory.
 
 ```text
 node E:/BloodShot/bloodshot-mcp/dist/index.js
 ```
 
-Restart the desktop app after changing the server or its trusted-source environment. Codex users can copy `config/codex.toml` into their private client configuration and adjust paths. Do not put tokens or approval hashes in a committed configuration file.
+The default sibling paths need no path overrides. Set fully qualified `BLOODSHOT_ROOT`, `BLOODSHOT_WORKSPACE`, and `BLOOD_CC` values in the private client environment when using different locations. Restart the client after changing its launch command or environment.
 
-Optional local HTTP and Secure MCP Tunnel instructions are in [docs/windows.md](docs/windows.md). Neither mode should be exposed publicly.
+The Windows guide contains a complete [Codex stdio configuration](docs/windows.md#codex-stdio), local HTTP details, and trust limitations. Keep the client session alive while asynchronous jobs run. One job runs at a time in each server runtime.
 
-## Work with an agent
+## Approval and trust
 
-Start with read-only discovery:
+Three separate checks have different meanings.
 
-> Check Bloodshot diagnostics, list the available films, and inspect the project before proposing changes. Preserve existing models and show me the current project source hash.
+- A client's permission to call a write tool allows a workspace operation. The `expectedSha256` argument to `bloodshot_write_film` is an optimistic concurrency check for that edit. Neither grants final-render consent or approves native source for execution.
+- Final rendering needs the user's explicit consent for the project, current source hash, settings, and output. Only then may an agent call `bloodshot_render_final` with `confirm: true`. The argument is a tool-level acknowledgement of that consent, not a substitute for it.
+- Handwritten native source needs exact operator SHA-256 approval before build, verification, preview, final rendering, or QA can prepare it. Add the project source hash to the comma-separated `BLOODSHOT_TRUSTED_SHA256` value in the private server process environment, then restart the server. This variable is never an MCP argument. Exact unmodified bundled template output is trusted automatically.
 
-Catalog search discovers APIs. Users supply source models through `inbox/`. Importing a model copies it into project assets but does not add it to film source. Map imported mesh nodes by node ID and preserve their hierarchy, transforms, and materials.
+Every source edit produces a new hash and needs new native-source approval. Final-render consent for an older hash or different settings does not carry over. Approved jobs stage the film in a private per-project engine runtime copy. This isolation does not sandbox native code or protect against a compromised engine, machine, or server process.
 
-A typical loop is inspect, make a small source change, build, verify, render preview frames, inspect the result, iterate, and run QA. Final rendering requires explicit user approval and `confirm: true`. Run final QA on the approved output. Only one asynchronous job runs at a time in a server, and the client session must remain alive while it runs.
+## Paths, assets, and offline use
 
-[The agent guide](docs/agent-guide.md) contains the complete tool list, real API guidance, natural-language prompts, and limiting factors.
+Users supply models through `workspace/inbox`. Catalog search discovers engine APIs and does not find or download models. Import copies glTF 2.0 assets and their relative dependencies into a unique project asset directory without deleting the originals or adding geometry to film source.
 
-## Source approval
+Asset inspection and import paths are workspace-relative and use forward slashes. QA output paths are project-relative. Render outputs use safe basenames, while imported film references use `../assets/<uuid>/<filename>` from the prepared runtime. Environment path overrides must be fully qualified Windows paths. The [agent guide](docs/agent-guide.md) documents these contracts and all 15 tools by category.
 
-Exact bundled templates produced by the trusted project tool can run directly. Reviewed handwritten native source requires its exact SHA-256 in the operator-only `BLOODSHOT_TRUSTED_SHA256` environment variable. Multiple hashes are comma-separated. Set that variable privately in the server process environment and restart the server. Agents cannot supply it through MCP.
+Initial cloning, npm installation, and engine setup require network access when their downloads are not cached. After package dependencies, the engine toolchain, and the API catalog are available locally, server discovery and native jobs can run without network access. The server provides no hosted generation or asset service. Missing engine dependencies and a cold catalog still require local setup.
 
-Each project stages its approved film in a private runtime copy. Native source still has the permissions of the local server process. Use only a trusted local environment.
+On hardware where automatic GPU tracing fails or loses the device, retry with `trace: "cpu"`. CPU tracing uses the same job workflow but is slower. The recorded Intel UHD 730 acceptance environment required this fallback for the sample rotor. See the [validation report](docs/assessment.md) for the measured evidence and hardware-specific limits.
 
-## M1–M6 evidence and samples
+## Documentation
 
-The integrated suite exposes 15 tools. Native Windows acceptance covered the procedural rotor build, clean 216-frame verification, CPU preview and final render, full MP4 decode, and PNG/video QA. MCP Inspector 1.0.10 listed all 15 tools; independent SDK clients verified STDIO native cancellation, HTTP authentication/origin enforcement, and cross-request job continuity. See the [M1–M6 assessment](docs/assessment.md) for exact evidence and limits.
+- [Agent guide and complete tool reference](docs/agent-guide.md)
+- [Windows setup, client launch, and troubleshooting](docs/windows.md)
+- [Validation report](docs/assessment.md)
+- [Example source and media guide](examples/README.md)
 
-- [Precision sample film](examples/precision.blood)
-- [f108 CPU preview, 8 spp](examples/precision.png)
-- [9-second H264 silent MP4, CPU 12 spp](examples/precision.mp4)
+## License
 
-Grain is visible at low spp. Vulkan worked on Celadon, but a rotor preview lost the GPU device under memory pressure; use `trace: "cpu"` on this hardware. No ChatGPT Web or tunnel connection is claimed.
+[MIT](LICENSE) © 2026 Bloodshot MCP contributors.

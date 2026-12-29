@@ -23,7 +23,7 @@ function result(stdout = "", overrides = {}) {
   };
 }
 
-async function fixture(t, runner) {
+async function fixture(t, runner, options = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), "bloodshot-mcp-jobs-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const config = {
@@ -35,6 +35,12 @@ async function fixture(t, runner) {
     clangCandidates: [],
   };
   await mkdir(config.engineRoot, { recursive: true });
+  const programFiles = path.join(root, "nonstandard operator programs");
+  const bashPath = path.join(programFiles, "Git", "bin", "bash.exe");
+  if (options.gitBash !== false) {
+    await mkdir(path.dirname(bashPath), { recursive: true });
+    await writeFile(bashPath, "fixture bash");
+  }
   const sourceProject = path.join(config.workspaceRoot, "projects", "demo");
   await mkdir(sourceProject, { recursive: true });
   await writeFile(path.join(sourceProject, "film.blood"), "source fixture");
@@ -49,9 +55,13 @@ async function fixture(t, runner) {
     prepared.push({ project, cwd, film });
     return { cwd, film };
   };
-  const manager = new JobManager(config, prepareFilm, { runner, timeoutMs: 1_000 });
+  const manager = new JobManager(config, prepareFilm, {
+    runner,
+    timeoutMs: 1_000,
+    env: { ProgramFiles: programFiles },
+  });
   t.after(() => manager.shutdown());
-  return { root, config, manager, prepared };
+  return { root, config, manager, prepared, bashPath };
 }
 
 async function waitUntil(predicate, message = "condition") {
@@ -167,7 +177,7 @@ test("SDK Client.listTools discovers seven tools and exposes the time regex", as
   }
 });
 
-test("runs one job at a time and injects exact launcher arguments and minimal environment", async (t) => {
+test("resolves nonstandard Git Bash and runs one job at a time with exact arguments and minimal environment", async (t) => {
   const calls = [];
   let release;
   const gate = new Promise((resolve) => { release = resolve; });
@@ -180,7 +190,7 @@ test("runs one job at a time and injects exact launcher arguments and minimal en
     }
     return result('{"clean":true,"defects":[]}');
   };
-  const { config, manager, prepared } = await fixture(t, runner);
+  const { config, manager, prepared, bashPath } = await fixture(t, runner);
   const first = manager.submit("build", { project: "demo", sha256: SHA });
   const second = manager.submit("verify", {
     project: "demo",
@@ -197,7 +207,7 @@ test("runs one job at a time and injects exact launcher arguments and minimal en
   assert.equal(prepared.length, 1);
   assert.equal(manager.getStatus(first.jobId).progress.percent, 40);
   const request = calls[0];
-  assert.equal(request.executable, "C:\\Program Files\\Git\\bin\\bash.exe");
+  assert.equal(request.executable, bashPath);
   assert.deepEqual(request.args.slice(0, 4), ["--noprofile", "--norc", "scripts/bloodshot", "build"]);
   assert.equal(request.args[4], "demo");
   assert.equal(request.cwd, prepared[0].cwd);
@@ -229,6 +239,17 @@ test("runs one job at a time and injects exact launcher arguments and minimal en
   ));
   assert.match(await readFile(built.logPath, "utf8"), /Compiling 40%/);
   assert.ok(built.logPath.startsWith(path.join(config.workspaceRoot, "projects", "demo", "logs")));
+});
+
+test("absent operator Git Bash fails before project preparation or process launch", async (t) => {
+  const calls = [];
+  const { manager, prepared } = await fixture(t, successfulRunner(calls), { gitBash: false });
+  const job = manager.submit("build", { project: "demo", sha256: SHA });
+  const status = await settled(manager, job.jobId);
+  assert.equal(status.status, "failed");
+  assert.match(status.error, /Git for Windows bin\/bash\.exe was not found/);
+  assert.equal(prepared.length, 0);
+  assert.equal(calls.length, 0);
 });
 
 test("verify defects and QA passed:false remain visible on failed jobs", async (t) => {
@@ -310,9 +331,9 @@ test("preview frames, exclusive ranges, final settings, and unique outputs are a
   assert.notEqual(rendered.outputPaths[0], repeatedResult.outputPaths[0]);
 });
 
-test("QA uses video syntax and rejects traversal or alternate data streams", async (t) => {
+test("QA uses video syntax and rejects traversal or alternate data streams at submission", async (t) => {
   const calls = [];
-  const { config, manager } = await fixture(t, successfulRunner(calls));
+  const { config, manager, prepared } = await fixture(t, successfulRunner(calls));
   const video = path.join(config.workspaceRoot, "projects", "demo", "renders", "shot.mp4");
   await mkdir(path.dirname(video), { recursive: true });
   await writeFile(video, "fixture");
@@ -333,12 +354,20 @@ test("QA uses video syntax and rejects traversal or alternate data streams", asy
   });
   assert.equal((await settled(manager, generatedQa.jobId)).status, "succeeded");
   assert.equal(calls[1].args[4], generated.replaceAll("\\", "/"));
-  for (const output of ["../secret.png", "previews/../shot.png", "previews/shot.png:stream"]) {
-    const rejected = manager.submit("qa", { project: "demo", sha256: SHA, output });
-    const status = await settled(manager, rejected.jobId);
-    assert.equal(status.status, "failed", output);
-    assert.match(status.error, /QA output/);
+  const tools = registry(config, manager);
+  const immediate = await tools.get("bloodshot_qa").callback({
+    project: "demo", sha256: SHA, output: "../secret.png",
+  });
+  assert.equal(immediate.isError, true);
+  assert.match(text(immediate).error, /QA output/);
+  assert.equal(text(immediate).jobId, undefined);
+  for (const output of [
+    "../secret.png", "previews/../shot.png", "previews/shot.png:stream", "previews/shot.gif",
+  ]) {
+    assert.throws(() => manager.submit("qa", { project: "demo", sha256: SHA, output }), /QA output/);
   }
+  assert.equal(manager.jobs.size, 2);
+  assert.equal(prepared.length, 2);
   assert.equal(calls.length, 2);
 });
 
@@ -486,15 +515,30 @@ test("successful render exits still require every declared output file", async (
   assert.match(rendered.error, /ENOENT/);
 });
 
-test("render basenames retain their 80-character limit and reject double dots", async (t) => {
+test("render basenames reject invalid shapes immediately without queueing or runtime copies", async (t) => {
   const calls = [];
-  const { manager } = await fixture(t, successfulRunner(calls));
+  const { config, manager, prepared } = await fixture(t, successfulRunner(calls));
   for (const output of ["bad..name.png", `${"a".repeat(81)}.png`]) {
-    const preview = manager.submit("preview", { project: "demo", sha256: SHA, frames: ["f0"], output });
-    const status = await settled(manager, preview.jobId);
-    assert.equal(status.status, "failed");
-    assert.match(status.error, /safe \.png basename/);
+    assert.throws(
+      () => manager.submit("preview", { project: "demo", sha256: SHA, frames: ["f0"], output }),
+      /safe \.png basename/,
+    );
   }
+  assert.throws(() => manager.submit("preview", {
+    project: "demo", sha256: SHA, from: "f0", to: "f1", output: "range.png",
+  }), /safe \.mp4 basename/);
+  assert.throws(() => manager.submit("final", {
+    project: "demo", sha256: SHA, confirm: true, output: "../escape.mp4",
+  }), /safe \.mp4 basename/);
+  const tools = registry(config, manager);
+  const immediate = await tools.get("bloodshot_render_preview").callback({
+    project: "demo", sha256: SHA, frames: ["f0"], output: "../escape.png",
+  });
+  assert.equal(immediate.isError, true);
+  assert.match(text(immediate).error, /safe \.png basename/);
+  assert.equal(text(immediate).jobId, undefined);
+  assert.equal(manager.jobs.size, 0);
+  assert.equal(prepared.length, 0);
   assert.equal(calls.length, 0);
 });
 

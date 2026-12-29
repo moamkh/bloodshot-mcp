@@ -1,6 +1,7 @@
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import type http from "node:http";
 import { createBloodshotRuntime } from "./server.js";
+import { wireStdioLifecycle } from "./stdio-lifecycle.js";
 import { listenHttp, requireOperatorToken } from "./transport.js";
 
 function closeHttp(server: http.Server): Promise<void> {
@@ -47,21 +48,10 @@ async function main(): Promise<void> {
   }
 
   const server = runtime.createServer();
-  let shutdown: Promise<void> | undefined;
-  const stopJobs = () => {
-    shutdown ??= runtime.jobManager.shutdown();
-    return shutdown;
-  };
+  const stop = wireStdioLifecycle({ server, jobManager: runtime.jobManager });
   server.server.onclose = () => {
-    void stopJobs().catch(() => undefined);
+    void stop().catch(() => undefined);
   };
-  const stop = () => {
-    void stopJobs()
-      .finally(() => server.close())
-      .catch(() => undefined);
-  };
-  process.once("SIGINT", stop);
-  process.once("SIGTERM", stop);
   await server.connect(new StdioServerTransport());
 }
 

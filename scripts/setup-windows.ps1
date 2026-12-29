@@ -10,9 +10,8 @@ $EngineUrl = "https://github.com/anomalyco/bloodshot.git"
 $EngineCommit = "439d6419788dd38d121fed7fe892aa8db1f43a65"
 $PackageRoot = [System.IO.Path]::GetFullPath((Split-Path -Parent $PSScriptRoot))
 $BloodshotRoot = [System.IO.Path]::GetFullPath((Split-Path -Parent $PackageRoot))
-$EngineRoot = Join-Path $BloodshotRoot "engine"
-$WorkspaceRoot = Join-Path $BloodshotRoot "workspace"
-$InboxRoot = Join-Path $WorkspaceRoot "inbox"
+$DefaultEngineRoot = Join-Path $BloodshotRoot "engine"
+$DefaultWorkspaceRoot = Join-Path $BloodshotRoot "workspace"
 $CacheRoot = Join-Path $BloodshotRoot "cache"
 $TempRoot = Join-Path $CacheRoot "temp"
 $NpmCache = Join-Path $CacheRoot "npm"
@@ -40,9 +39,62 @@ function Invoke-Checked {
     }
 }
 
+function Resolve-SetupPath {
+    param(
+        [Parameter(Mandatory)][string]$Name,
+        [AllowNull()][string]$Value,
+        [Parameter(Mandatory)][string]$DefaultPath
+    )
+
+    if ([string]::IsNullOrWhiteSpace($Value)) {
+        return [System.IO.Path]::GetFullPath($DefaultPath)
+    }
+
+    $Value = $Value.Trim()
+    $IsDriveAbsolute = $Value -match "^[A-Za-z]:[\\/]"
+    $IsUncAbsolute = $Value -match "^[\\/]{2}[^\\/]+[\\/]+[^\\/]+"
+    if (-not ($IsDriveAbsolute -or $IsUncAbsolute)) {
+        throw "$Name must be an absolute path; received '$Value'."
+    }
+    return [System.IO.Path]::GetFullPath($Value)
+}
+
+function Resolve-SetupPaths {
+    param(
+        [Parameter(Mandatory)][string]$DefaultEngineRoot,
+        [Parameter(Mandatory)][string]$DefaultWorkspaceRoot,
+        [AllowNull()][string]$EngineOverride,
+        [AllowNull()][string]$WorkspaceOverride,
+        [switch]$InstallEngine
+    )
+
+    $EngineRoot = if ($InstallEngine) {
+        Resolve-SetupPath -Name "BLOODSHOT_ROOT" -Value $null -DefaultPath $DefaultEngineRoot
+    }
+    else {
+        Resolve-SetupPath -Name "BLOODSHOT_ROOT" -Value $EngineOverride -DefaultPath $DefaultEngineRoot
+    }
+    $WorkspaceRoot = Resolve-SetupPath -Name "BLOODSHOT_WORKSPACE" -Value $WorkspaceOverride -DefaultPath $DefaultWorkspaceRoot
+
+    [pscustomobject]@{
+        EngineRoot = $EngineRoot
+        WorkspaceRoot = $WorkspaceRoot
+    }
+}
+
 if (-not (Test-Path -LiteralPath (Join-Path $PackageRoot "package.json") -PathType Leaf)) {
     throw "Package root is invalid: $PackageRoot"
 }
+
+$ResolvedPaths = Resolve-SetupPaths `
+    -DefaultEngineRoot $DefaultEngineRoot `
+    -DefaultWorkspaceRoot $DefaultWorkspaceRoot `
+    -EngineOverride $env:BLOODSHOT_ROOT `
+    -WorkspaceOverride $env:BLOODSHOT_WORKSPACE `
+    -InstallEngine:$InstallEngine
+$EngineRoot = $ResolvedPaths.EngineRoot
+$WorkspaceRoot = $ResolvedPaths.WorkspaceRoot
+$InboxRoot = Join-Path $WorkspaceRoot "inbox"
 
 foreach ($Directory in @($WorkspaceRoot, $InboxRoot, $TempRoot, $NpmCache, $BloodCache)) {
     New-LocalDirectory -Path $Directory
@@ -103,6 +155,12 @@ if ($InstallEngine) {
     }
     finally {
         Pop-Location
+    }
+}
+else {
+    $ToolCatalog = Join-Path $EngineRoot "target\tool-catalog.exe"
+    if (-not (Test-Path -LiteralPath $ToolCatalog -PathType Leaf)) {
+        Write-Warning "Reusable engine is missing $ToolCatalog. To enable catalog discovery, warm it manually in the trusted engine directory with: .\scripts\bloodshot.cmd catalog 'Scene3D.diffuser' --limit 3 --json. Setup did not build or modify the engine."
     }
 }
 

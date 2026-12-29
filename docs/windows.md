@@ -2,14 +2,15 @@
 
 ## Directory layout
 
-The documented end-user layout is:
+Use a dedicated parent directory so the package and its runtime data remain siblings.
 
 ```text
 E:\BloodShot\
   bloodshot-mcp\       This package
-  engine\              Optional dedicated pinned engine
-  workspace\           Projects and user-supplied inbox assets
+  engine\              Dedicated pinned engine
+  workspace\           Projects and supplied assets
     inbox\
+    projects\
   cache\
     temp\
     npm\
@@ -19,76 +20,92 @@ E:\BloodShot\
       bin\clang.exe
 ```
 
-Do not point `BLOODSHOT_ROOT` at a primary development checkout that you expect the setup script to update. The engine installer refuses an existing engine path.
+Do not point the installer at a primary development checkout. `-InstallEngine` refuses every existing engine path.
 
 ## Prerequisites
 
-Install these separately:
+Package installation and tests need only Node.js 22.16 or newer in the Node.js 22 series, npm, and Git for Windows. Follow the [engine-free quick start](../README.md#quick-start) before adding native prerequisites.
 
-- Node.js 22.16 or newer in the Node.js 22 series and npm.
-- Git for Windows and PowerShell.
-- LLVM 19 or newer with Clang, `lld-link`, `llvm-ar`, `llvm-dlltool`, and the x86_64 compiler-rt builtins library.
-- MSVC x64 C++ build tools and a Windows 10/11 SDK with the required headers and libraries.
+Native engine operations require all of these items.
 
-Either use an existing `E:\BloodShot\tools\llvm\bin\clang.exe` or configure another LLVM 19+ installation. The upstream engine setup stages pinned dependencies, including its Blood compiler and native libraries. Its downloads are hash-verified by the upstream script. This package does not replace that verification.
+- Windows x64 and PowerShell.
+- Git for Windows and Git Bash. Discovery and asynchronous jobs locate Git Bash through Git on `PATH` or standard Git installations.
+- LLVM 19 or newer with Clang, `lld-link`, `llvm-ar`, `llvm-dlltool`, and x86_64 compiler-rt builtins.
+- A separate MSVC x64 C++ toolset with headers and libraries.
+- A Windows 10/11 SDK with UCRT, UM, and shared headers plus x64 UCRT and UM libraries.
+- The dedicated pinned Bloodshot engine and its staged dependencies.
 
-Official references:
+Setup can use an existing `BLOOD_CC`, then `E:\BloodShot\tools\llvm\bin\clang.exe`. Server discovery also checks standard LLVM and Visual Studio Clang locations, then `PATH`. Setup does not install LLVM, MSVC, or the Windows SDK.
 
-- Bloodshot source: <https://github.com/anomalyco/bloodshot>
-- Pinned upstream setup guide: <https://github.com/anomalyco/bloodshot/blob/439d6419788dd38d121fed7fe892aa8db1f43a65/docs/setup.md>
-- LLVM releases and documentation: <https://llvm.org/> and <https://releases.llvm.org/>
-- Model Context Protocol: <https://modelcontextprotocol.io/>
-- MCP TypeScript SDK: <https://github.com/modelcontextprotocol/typescript-sdk>
-- Codex MCP configuration: <https://developers.openai.com/codex/mcp>
-- OpenAI Secure MCP Tunnels: <https://developers.openai.com/api/docs/guides/secure-mcp-tunnels>
+Official references include [Bloodshot](https://github.com/anomalyco/bloodshot), the [pinned upstream setup guide](https://github.com/anomalyco/bloodshot/blob/439d6419788dd38d121fed7fe892aa8db1f43a65/docs/setup.md), [LLVM releases](https://releases.llvm.org/), and the [MCP TypeScript SDK](https://github.com/modelcontextprotocol/typescript-sdk).
 
-## Package setup
+## Package and engine setup
 
-From `E:\BloodShot\bloodshot-mcp`:
+From `E:\BloodShot\bloodshot-mcp` in PowerShell, run the package setup without an engine install.
 
 ```powershell
 powershell.exe -NoProfile -File .\scripts\setup-windows.ps1
 ```
 
-The script performs these operations in order:
+The script creates the selected workspace, its inbox, and the sibling cache directories without clearing them. It sets process-local cache, engine, workspace, and low-memory job values. It then runs these commands with exit-code checks.
 
-1. Creates the sibling workspace, `workspace\inbox`, and cache directories without clearing them.
-2. Sets cache, engine, workspace, and low-memory job environment values for its own process.
-3. Uses an existing private `BLOOD_CC`, or the sibling LLVM Clang when present. Otherwise diagnostics searches standard installations.
-4. Runs `npm ci --ignore-scripts`, `npm run build`, and `npm run doctor`, checking each exact process exit code.
+```text
+npm.cmd ci --ignore-scripts
+npm.cmd run build
+npm.cmd run doctor
+```
 
-No global package, environment, or engine change is made. A fresh machine without an engine can still install and build the package, but doctor will report missing engine prerequisites and setup will return a failing exit. Install the missing prerequisites rather than hiding that result.
+The script does not install global packages, change persistent environment settings, or download an engine without `-InstallEngine`. npm can still download package dependencies. Doctor returns a failing exit when required native diagnostics are missing, including on a fresh machine without an engine. Read the report and install the missing prerequisites rather than ignoring the exit.
 
-## Dedicated pinned engine
-
-The following option downloads large dependencies:
+For a fresh dedicated engine, use the explicit engine option.
 
 ```powershell
 powershell.exe -NoProfile -File .\scripts\setup-windows.ps1 -InstallEngine
 ```
 
-It creates a new sibling `engine` clone from `https://github.com/anomalyco/bloodshot.git`, with `core.autocrlf=false`, and checks out detached commit:
+This option clones `https://github.com/anomalyco/bloodshot.git` with `core.autocrlf=false`, checks out detached commit `439d6419788dd38d121fed7fe892aa8db1f43a65`, verifies that revision, and invokes the pinned upstream `scripts/windows-setup.ps1`. Upstream setup downloads and hash-verifies its staged dependencies.
 
-```text
-439d6419788dd38d121fed7fe892aa8db1f43a65
-```
-
-If `engine` already exists, the script stops without modifying it. After verifying the checked-out commit, it invokes the upstream `scripts/windows-setup.ps1`. It then warms API discovery with exactly:
+Setup then warms API discovery with this catalog query.
 
 ```powershell
 scripts/bloodshot.cmd catalog "Scene3D.diffuser" --limit 3 --json
 ```
 
-`Scene3D.diffuser` is a lighting method. The catalog discovers APIs and is not an asset store. This is the upstream `catalog` command, not `build tool-catalog`. Every native command exit is checked. A partial failed clone is not automatically deleted or overwritten. Inspect it and choose a fresh location or repair it manually.
+`Scene3D.diffuser` is a lighting API. The query does not fetch a model. A partial failed clone is not deleted or overwritten automatically. Inspect it and choose a fresh location or repair it manually.
 
-## Environment
+Engine installation and catalog warm-up are setup costs. They can involve large downloads and substantial disk use. Later build and render jobs have separate durations based on the project and settings. Each project also receives a private runtime copy before its first native job. The [validation report](assessment.md) records timings for one host without presenting them as general performance guarantees.
 
-For a manual PowerShell server session:
+## Existing engine without -InstallEngine
+
+Run setup without the switch to reuse a prepared engine. Fully qualified `BLOODSHOT_ROOT` and `BLOODSHOT_WORKSPACE` overrides are supported; unset values default to the sibling `engine` and `workspace` paths. Setup installs and builds the package, creates the selected workspace and inbox, and runs diagnostics without cloning or modifying the engine or warming its catalog.
+
+With `-InstallEngine`, setup always installs to a new sibling `engine` directory and ignores any `BLOODSHOT_ROOT` override for the installation. A fully qualified `BLOODSHOT_WORKSPACE` override is still honored.
+
+Warm the catalog manually if `target\tool-catalog.exe` is absent or `bloodshot_catalog_search` reports `catalog_cold`.
 
 ```powershell
-$env:BLOODSHOT_ROOT = "E:\BloodShot\engine"
-$env:BLOODSHOT_WORKSPACE = "E:\BloodShot\workspace"
-$env:BLOOD_CC = "E:\BloodShot\tools\llvm\bin\clang.exe"
+Set-Location E:\BloodShot\engine
+.\scripts\bloodshot.cmd catalog "Scene3D.diffuser" --limit 3 --json
+Set-Location E:\BloodShot\bloodshot-mcp
+npm.cmd run doctor
+```
+
+This PowerShell example runs package setup and then starts a stdio server with fully qualified alternate paths.
+
+```powershell
+$env:BLOODSHOT_ROOT = "D:\BloodShotEngine"
+$env:BLOODSHOT_WORKSPACE = "D:\BloodShotWorkspace"
+$env:BLOOD_CC = "D:\LLVM\bin\clang.exe"
+Set-Location E:\BloodShot\bloodshot-mcp
+powershell.exe -NoProfile -File .\scripts\setup-windows.ps1
+node dist/index.js
+```
+
+Engine and workspace directories must not overlap. Keep these values in the private client or service environment for future launches. The server's native job caches remain under the package's sibling `cache` directory.
+
+For manual upstream engine commands, this package's documented cache settings are available for the current PowerShell process.
+
+```powershell
 $env:TEMP = "E:\BloodShot\cache\temp"
 $env:TMP = "E:\BloodShot\cache\temp"
 $env:npm_config_cache = "E:\BloodShot\cache\npm"
@@ -97,21 +114,11 @@ $env:BLOOD_JOBS = "1"
 $env:BLOOD_THREADS = "2"
 ```
 
-Setup uses the same process-local values. `BLOOD_JOBS=1` and `BLOOD_THREADS=2` reduce commit-memory pressure. Configure persistent values through the private client or service environment, not in film source or a committed file.
+Create cache directories before using custom paths. Low job and thread counts reduce commit-memory pressure. The server applies its sibling cache paths and these two low-memory values to native jobs itself.
 
-## ChatGPT desktop: STDIO
+## Codex stdio
 
-In the desktop app, open **Settings / MCP servers / Add server**, choose **STDIO**, and enter:
-
-```text
-node E:/BloodShot/bloodshot-mcp/dist/index.js
-```
-
-Set the engine, workspace, LLVM, cache, and trusted-source variables in that server's private environment. Restart the app after changing configuration or approval hashes. Keep the session alive while asynchronous jobs run.
-
-## Codex: STDIO
-
-The official configuration guide is <https://developers.openai.com/codex/mcp>. `config/codex.toml` contains this package's STDIO example:
+Configure the client to launch Node over stdio with an absolute server path and the package working directory. The checked-in [config/codex.toml](../config/codex.toml) contains this example for the default layout.
 
 ```toml
 [mcp_servers.bloodshot]
@@ -121,23 +128,37 @@ cwd = "E:/BloodShot/bloodshot-mcp"
 env = { BLOODSHOT_ROOT = "E:/BloodShot/engine", BLOODSHOT_WORKSPACE = "E:/BloodShot/workspace", BLOOD_CC = "E:/BloodShot/tools/llvm/bin/clang.exe", BLOOD_CACHE_DIR = "E:/BloodShot/cache/blood", TEMP = "E:/BloodShot/cache/temp", TMP = "E:/BloodShot/cache/temp", BLOOD_JOBS = "1", BLOOD_THREADS = "2" }
 ```
 
-Copy it into the appropriate private Codex configuration and adjust paths to the actual installation. Do not commit private environment overrides.
+Copy the example into the appropriate private Codex configuration and adjust paths for the installation. Follow the [Codex MCP configuration guide](https://developers.openai.com/codex/mcp). Restart the client after changes. Do not commit private environment values, HTTP tokens, or approval hashes.
 
-## Optional local HTTP
+The equivalent direct launch command is `node E:/BloodShot/bloodshot-mcp/dist/index.js`. Keep the session alive while jobs run.
 
-STDIO is the default. Use HTTP only when a client requires it:
+## Source approval environment
+
+Review handwritten native source before execution. Add its exact project SHA-256 to the comma-separated `BLOODSHOT_TRUSTED_SHA256` value in the private server process environment, then restart the server. No MCP argument can grant this approval.
+
+This approval is separate from `expectedSha256`, which guards film writes against stale revisions. It is also separate from user consent and `confirm: true`, which together authorize a final render. Exact bundled template output can run without an environment hash. Any source edit needs a new review.
+
+## Optional loopback HTTP
+
+Use stdio by default. HTTP is available for clients that require it and supports only `POST http://127.0.0.1:3000/mcp`.
+
+Set `BLOODSHOT_HTTP_TOKEN` privately to a randomly generated value containing at least 32 non-whitespace characters, then start the server.
 
 ```powershell
 node dist/index.js --http
 ```
 
-The endpoint is:
+Configure the client to send that value as an `Authorization: Bearer <token>` header. The listener binds only to `127.0.0.1` and checks the bearer token, Host, and Origin. Do not expose it through a public bind, proxy, or port forward. Keep the listener loopback-only when using the optional supported tunnel configuration below.
 
-```text
-POST http://127.0.0.1:3000/mcp
-```
+The token is a static shared credential, not a user identity or scoped authorization system. HTTP provides no TLS or OAuth server. Anyone who obtains the token and can reach the listener can invoke the same native tools. Keep it out of source, committed TOML, prompts, logs, and chat. Token authentication does not sandbox film source or replace exact SHA approval and final-render consent.
 
-HTTP requires `BLOODSHOT_HTTP_TOKEN` with a privately generated random value of at least 32 characters. Configure it privately in the server environment and provide it through the client's authenticated connection settings. Do not put it in source, committed TOML, prompts, or logs. Do not expose the listener on a public interface or bypass authentication.
+ChatGPT Web and tunnel connectivity remain unvalidated. No public endpoint is claimed; see the optional configuration below.
+
+## Offline operation and paths
+
+Initial Git and npm operations need network access when content is not cached. `-InstallEngine` also downloads the engine and large native dependencies. Once package dependencies, staged engine files, and the catalog are available locally, discovery and native jobs can run offline. A cold catalog and missing prerequisites still require setup. Users must supply models locally because catalog search only discovers APIs.
+
+`BLOODSHOT_ROOT`, `BLOODSHOT_WORKSPACE`, and `BLOOD_CC` overrides must be fully qualified Windows paths. Asset tool paths are canonical workspace-relative paths with forward slashes and must stay under `inbox/` or `projects/<name>/assets/`. QA paths are project-relative under `previews/` or `renders/`. Render tool outputs are safe basenames rather than arbitrary paths.
 
 ## Optional Secure MCP Tunnel
 
@@ -170,48 +191,48 @@ This package implements bearer authentication only; it does **not** implement an
 
 ### Doctor reports missing engine markers
 
-Confirm `BLOODSHOT_ROOT` points to the dedicated pinned engine, not the package, workspace, or an unrelated checkout. Check that the clone completed and that `workspace.blood`, `scripts`, `src`, `pkg`, and `target\win` exist. Do not run the installer over an existing primary checkout.
+Confirm `BLOODSHOT_ROOT` names the dedicated pinned engine. Check for `workspace.blood`, `scripts`, `src`, `pkg`, and `target\win`. Do not run `-InstallEngine` over an existing checkout.
 
-### Clang, LLVM tools, or compiler-rt is missing
+### Clang or LLVM tools are missing
 
-Install the complete LLVM 19+ distribution, not only `clang.exe`. Doctor needs linker and binary utilities plus x86_64 compiler-rt builtins. Set `BLOOD_CC` to the actual `clang.exe` and restart the client afterward. MSVC and the Windows SDK are separate prerequisites.
+Install the complete LLVM 19+ distribution. Doctor requires the linker, binary utilities, and x86_64 compiler-rt builtins beside Clang or on `PATH`. Set `BLOOD_CC` to an absolute `clang.exe` path and restart the client. MSVC and the Windows SDK remain separate requirements.
 
 ### Native staged files are missing
 
-Rerun the upstream setup only in the dedicated engine and inspect its exact failing exit. Do not copy arbitrary DLLs from another machine. The upstream setup is responsible for hash-verified dependency downloads.
+Inspect the upstream setup failure in the dedicated engine. Do not copy arbitrary DLLs from another machine. Upstream setup owns its dependency staging and download verification.
 
-### Optional `glslc` or `dxcompiler` is absent
+### Optional shader tools are absent
 
-These optional diagnostics do not prove that basic CPU tracing failed. Custom stamps and D3D12 backend support remain limited or unverified. Install and diagnose those tools only when required.
+Missing `glslc` or `dxcompiler` does not establish a basic CPU tracing failure. Custom stamps and D3D12 backend validation remain limited or unverified.
 
 ### Disk space or commit memory is low
 
-Free space on the workspace and system drives, reduce render size or spp, and use `BLOOD_JOBS=1` with `BLOOD_THREADS=2`. Low system C: space can affect downloads, caches, and rendering even when another drive has space.
+Free space on workspace and system drives. Reduce dimensions, spp, and frame counts. Keep `BLOOD_JOBS=1` and `BLOOD_THREADS=2`. Low system-drive space can affect downloads and caches even when another drive has space.
 
 ### Source approval is rejected
 
-Read the actual SHA-256 in the error. Review that exact native source. An operator must add the hash to `BLOODSHOT_TRUSTED_SHA256` in the server environment and restart the server. A hash for older source does not approve a later edit. No MCP argument can grant this approval.
+Read the actual project SHA-256 in the error and review that exact source. Add it privately to `BLOODSHOT_TRUSTED_SHA256` and restart the server. A hash for older source does not approve a later edit.
 
 ### A film write reports a revision mismatch
 
-Call `bloodshot_inspect_film` again and compare the current project source. Reapply the intended change to that revision and use its new `expectedSha256`. Do not retry blindly.
+Inspect the film again, reapply the intended change to the current source, and use its new `expectedSha256`. Do not retry the old write blindly.
 
-### A build or render appears stuck
+### A job appears stuck
 
-Use `bloodshot_job_status` with its `jobId`. Only one asynchronous job runs at a time in a server, so another job may be ahead of it. Keep the client or tunnel session alive. Request cancellation with `bloodshot_cancel_job` and confirm the resulting status.
+Poll `bloodshot_job_status`. Another job may occupy the single queue slot. Keep the session alive. Request cancellation with `bloodshot_cancel_job` and confirm the final state. Jobs time out after 15 minutes.
 
-### STDIO server does not appear
+### A GPU preview fails
 
-Use the absolute `dist/index.js` path, run `npm run build`, check Node.js is on the client's PATH, and restart the client. Inspect client logs without exposing tokens or trusted environment values.
+Retry with `trace: "cpu"` and lower spp or dimensions. The recorded Intel UHD 730 environment lost the GPU device during a rotor preview under memory pressure. CPU tracing worked but took longer.
+
+### The stdio server does not appear
+
+Run `npm.cmd run build`, use the absolute `dist/index.js` path, and check Node.js on the client's `PATH`. Restart the client and inspect its logs without exposing tokens or approval values.
 
 ### HTTP returns an authentication error
 
-Confirm the server was started with `--http`, the URL is `http://127.0.0.1:3000/mcp`, the method is POST, and the client has the privately configured token. Never fix this by disabling authentication or binding publicly.
+Check the `--http` launch flag, loopback URL, POST method, and bearer token. Do not disable authentication or expose the listener to resolve a client configuration problem.
 
-### Tunnel doctor or connection fails
+### The API catalog is cold
 
-Run `tunnel-client doctor --profile bloodshot --explain` in the operator environment. Verify the tunnel ID, STDIO command, `CONTROL_PLANE_API_KEY`, and separate authentication process. Consult the official tunnel guide and do not guess additional flags.
-
-### API catalog is empty
-
-After pinned engine setup, warm discovery from the engine directory with `scripts/bloodshot.cmd catalog "Scene3D.diffuser" --limit 3 --json`. This discovers a lighting API. It does not supply models. Users place source models in `workspace\inbox` for inspection and import.
+Run the manual warm-up command in the [existing engine section](#existing-engine-without--installengine). The query discovers a lighting API and does not supply models. Place source models in `workspace\inbox` for inspection and import.

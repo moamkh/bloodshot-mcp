@@ -1,47 +1,36 @@
-# M1–M6 assessment
+# Validation report
 
-## Compatibility and scope
+## Method and scope
 
-Bloodshot 0.1.0 is pre-1.0 software; API compatibility can change between revisions. The pinned environment uses Blood 0.0.23 and engine revision `439d6419788dd38d121fed7fe892aa8db1f43a65`. Record discovered API signatures with each result.
+The automated package suite builds the TypeScript sources and runs Node's test runner against isolated temporary fixtures. The current integrated run passed all **78 tests**. It covers tool schemas, project and asset safety, process arguments, job failure reporting, setup path parsing, HTTP authentication, and cancellation lifecycle behavior. Tests use fixture process runners where appropriate and real non-engine child processes for process-control checks; they do not require an engine build or render.
 
-This assessment records automated checks, real diagnostics, asset inspection, native Windows acceptance, and MCP transport evidence. It does not claim a ChatGPT Web or Secure MCP Tunnel connection.
+Native acceptance was performed separately on the pinned engine with the official MCP SDK. MCP Inspector 1.0.10 was used for discovery and listed all 15 tools. Inspector discovery is distinct from the independent SDK clients that exercised project operations, native jobs, HTTP behavior, cross-request job continuity, and STDIO lifecycle handling.
 
-## Observed environment
+## Measured MCP acceptance
 
-- CPU: Intel i3-12100; GPU: Intel UHD 730.
-- Engine diagnostics: **25 ready, 0 missing**.
-- Optional `glslc` and `dxcompiler`: absent; system C: drive: low free space.
-- Limited-memory settings: `BLOOD_JOBS=1`, `BLOOD_THREADS=2`.
+- **Procedural rotor:** CPU tracing verified 216 frames at 640x360 and 24 fps. The standalone 9-second, 216-frame render at 12 spp completed in approximately 509 seconds. The silent H264 MP4 passed a full decode and video QA with zero warnings. The separate f108 preview used 8 spp.
+- **3D Celadon comparisons:** SDK clients over STDIO ran two clean 48-frame verifications with the exact material and lighting controls for the two views. Both f23 PNGs passed QA with zero warnings. Repeated tutorial runs produced byte-identical PNGs for both views.
+- **2D Copper Relay:** At 640x360, verification reported 892 clipping/padding findings. Matching the fixed stage coordinates at 960x540 removed all 892 findings without losing others: 60 frames completed with zero findings. The f30 and f39 PNGs both passed QA with zero warnings. CPU tracing is the selected trace mode, not evidence that 2D drawing is CPU-only.
+- **STDIO shutdown:** Closing a real client's standard input during a running preview cancelled the job and left no child process behind.
+- **Asset and transport checks:** A static GLB import retained matching content and reported 23 nodes, 10 meshes, 6 materials, and no animation. Independent SDK clients also confirmed authenticated tool listing, rejection of missing HTTP authentication and foreign origins, and job continuity across requests.
 
-## Evidence matrix
+Sample source and outputs are linked from the [example guide](../examples/README.md). These measurements describe one host and are not performance guarantees.
 
-| Milestone | Confirmed evidence | Limits |
-| --- | --- | --- |
-| M1 | 14 initial tests passed; diagnostics reported 25 ready and 0 missing. | Optional shader tools were absent; diagnostics do not certify GPU backends. |
-| M2 | 31 integrated tests passed; Inspector confirmed discovery, film listing, catalog search, and diagnostics. | Catalog results are API evidence, not model or render evidence. |
-| M3 | A 1,458,172-byte GLB imported with matching SHA, 23 nodes, 10 meshes, and 6 materials. | Import does not add the model to film source or prove skinned/fused-node animation. |
-| M4 | The procedural rotor built and verified cleanly for 216 frames at 640x360 and 24 fps. | Verification alone is not visual QA or a full MP4 render. |
-| M5 | Six revised direct-CLI previews were confirmed. | Preview evidence does not establish final-render or transport acceptance. |
-| M6 | The final automated suite passed **75 tests**. Inspector 1.0.10 listed all 15 tools. Independent SDK clients verified STDIO native-preview cancellation without an orphan or partial frame, HTTP 401 without authentication and 403 for a foreign origin, authenticated 15-tool listing, and cross-request `verify_film` continuity with 216 clean frames. | No ChatGPT Web or tunnel connection was tested. |
+## Validation environment
 
-## Native Windows SDK job evidence
+All native samples used the same device and toolchain:
 
-Real Windows acceptance used SDK in-memory MCP job tools:
+- Windows 11 Pro x64 build 26300.
+- Intel Core i3-12100, 4 cores/8 logical processors; 32 GB RAM.
+- Intel UHD Graphics 730, driver 32.0.101.7085.
+- Node.js 22.16.0, LLVM 21.1.8, and Blood 0.0.23.
+- Bloodshot 0.1.0 pinned to `439d6419788dd38d121fed7fe892aa8db1f43a65`.
+- `BLOOD_JOBS=1` and `BLOOD_THREADS=2`.
 
-- Live STDIO acceptance confirmed source backup plus stale-hash and unapproved-source rejection.
-- A second HTTP `verify_film` run configured with `duration_ms: "8000ms"` at 24 fps produced **192 clean frames**.
-- Rotor build passed in **71 seconds**.
-- Verification covered **216 frames with zero findings**.
-- CPU-trace f108 PNG at **8 spp** passed QA: job `cc423b00-3ddf-4513-8a2c-0350176d4486`.
-- Final CPU-trace render at **12 spp, 640x360, 24 fps, 9 seconds** completed in **508.6 seconds**: job `5f4be050-19d7-4f26-b57c-a02c2d9c998a`.
-- The resulting H264 silent MP4 contains **216 frames**. FFmpeg full decode succeeded and Bloodshot `qa --video` returned **zero warnings**.
-- The copied MP4 SHA-256 is `cf370350d27226bc94fcc0b28009e49c89b5727c34c0349d8757caf114c0bfbf`.
-- Revised job controls were tested with `duration_ms: "9000ms"`, `separation_ms: "2400ms"`, and `camera_travel: 1`.
+The recorded Intel UHD Graphics 730 environment lost the GPU device during a rotor preview under memory pressure. CPU tracing provided a slower working fallback. Optional `glslc` and `dxcompiler` were absent, so their custom-stamp and D3D12 paths remain unverified.
 
-Samples: [film source](../examples/precision.blood), [f108 preview PNG](../examples/precision.png), [final MP4](../examples/precision.mp4).
+## Limits
 
-## Hardware and trust limits
+Native source runs with the local server process's permissions and is not sandboxed. Exact source-hash approval, private project runtime copies, loopback-only HTTP, and final-render consent are trust controls, not protection against a compromised machine or engine.
 
-Grain is visible at low spp. Vulkan worked on Celadon, but a rotor preview lost the GPU device under memory pressure. Use `trace: "cpu"` on this hardware. Record trace mode, dimensions, fps, scale, and spp with future results.
-
-Native source remains outside a sandbox. Exact operator hash approval and private per-project runtime copies are trust controls, not protection against a compromised machine or pinned engine. Low disk space and optional-tool/backend limits remain operational concerns.
+No ChatGPT Web or Secure MCP Tunnel connection is claimed. No hosted CI result is claimed; the checked-in workflow definition is not itself execution evidence. Bloodshot and its APIs are pre-1.0 and may change, so validation applies to the pinned revision above.

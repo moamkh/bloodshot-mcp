@@ -3,7 +3,8 @@ import { lstat, mkdir, open, readFile, realpath } from "node:fs/promises";
 import path from "node:path";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod/v4";
-import type { DoctorConfig } from "./config.js";
+import type { DoctorConfig, OperatorEnvironment } from "./config.js";
+import { resolveGitBash } from "./discovery.js";
 import {
   runProcess,
   type ProcessOutput,
@@ -11,7 +12,6 @@ import {
   type ProcessRunner,
 } from "./runner.js";
 
-const BASH = "C:\\Program Files\\Git\\bin\\bash.exe";
 const MAX_HISTORY = 100;
 const MAX_LOG_BYTES = 256 * 1024;
 const MAX_IMAGE_BYTES = 1024 * 1024;
@@ -108,6 +108,7 @@ export interface JobManagerOptions {
   readonly runner?: ProcessRunner;
   readonly timeoutMs?: number;
   readonly historyLimit?: number;
+  readonly env?: OperatorEnvironment;
 }
 
 interface MutableJob {
@@ -188,6 +189,27 @@ function assertSafeBasename(name: string, extension: ".png" | ".mp4", maxLength 
     throw new Error(`Output must be a safe ${extension} basename`);
   }
   return name.slice(0, -extension.length);
+}
+
+function parseQaOutput(output: string): {
+  directory: "previews" | "renders";
+  basename: string;
+  extension: ".png" | ".mp4";
+} {
+  const match = /^(previews|renders)[\/]([^\\/]+)$/.exec(output);
+  if (!match?.[1] || !match[2] || output.includes(":") || output.includes("..")) {
+    throw new Error("QA output must be previews/<name> or renders/<name>");
+  }
+  const extension = path.extname(match[2]).toLowerCase();
+  if (extension !== ".png" && extension !== ".mp4") {
+    throw new Error("QA output must be a PNG or MP4");
+  }
+  assertSafeBasename(match[2], extension, 150);
+  return {
+    directory: match[1] === "previews" ? "previews" : "renders",
+    basename: match[2],
+    extension,
+  };
 }
 
 function validateSettings(input: JobInput, kind: JobKind): { size: string; fps: number; scale: number } {
@@ -305,6 +327,7 @@ export class JobManager {
   private readonly runner: ProcessRunner;
   private readonly timeoutMs: number;
   private readonly historyLimit: number;
+  private readonly env: OperatorEnvironment;
   private activeId: string | undefined;
   private activeCompletion: Promise<void> | undefined;
   private accepting = true;
@@ -317,6 +340,7 @@ export class JobManager {
     this.runner = options.runner ?? runProcess;
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     this.historyLimit = options.historyLimit ?? MAX_HISTORY;
+    this.env = options.env ?? process.env;
     if (!Number.isFinite(this.timeoutMs) || this.timeoutMs <= 0
       || !Number.isInteger(this.historyLimit) || this.historyLimit < 1) {
       throw new Error("Invalid job manager limits");
@@ -361,6 +385,14 @@ export class JobManager {
         }
         input.frames.forEach(frameNumber);
       }
+      assertSafeBasename(
+        input.output ?? (input.frames ? "preview.png" : "preview.mp4"),
+        input.frames ? ".png" : ".mp4",
+      );
+    } else if (kind === "final") {
+      assertSafeBasename(input.output ?? "final.mp4", ".mp4");
+    } else if (kind === "qa") {
+      parseQaOutput(input.output ?? "");
     }
     this.trimHistory();
     if (this.jobs.size >= this.historyLimit) {
@@ -490,6 +522,7 @@ export class JobManager {
   }
 
   private async execute(job: MutableJob): Promise<void> {
+    const bash = await resolveGitBash(this.env);
     const projectRoot = await this.projectDirectory(job.project);
     const cacheRoot = path.resolve(this.config.packageRoot, "..", "cache");
     await Promise.all([
@@ -556,7 +589,7 @@ export class JobManager {
         }
         appendLog(`> scripts/bloodshot ${args.join(" ")}\n`);
         lastResult = await this.runner({
-          executable: BASH,
+          executable: bash,
           args: ["--noprofile", "--norc", "scripts/bloodshot", ...args],
           cwd: job.kind === "qa" ? this.config.engineRoot : prepared.cwd,
           env: this.environment(job.input, job.kind),
@@ -714,22 +747,12 @@ export class JobManager {
       return { args: [args], outputPaths: [] };
     }
     if (job.kind === "qa") {
-      const output = input.output ?? "";
-      const match = /^(previews|renders)[\/]([^\\/]+)$/.exec(output);
-      if (!match?.[1] || !match[2] || output.includes(":") || output.includes("..")) {
-        throw new Error("QA output must be previews/<name> or renders/<name>");
-      }
-      const extension = path.extname(match[2]).toLowerCase();
-      if (extension !== ".png" && extension !== ".mp4") {
-        throw new Error("QA output must be a PNG or MP4");
-      }
-      assertSafeBasename(match[2], extension, 150);
-      const directory = match[1] === "previews" ? "previews" : "renders";
-      await assertNoSymlinks(projectRoot, path.join(projectRoot, directory));
-      const target = path.join(projectRoot, directory, match[2]);
+      const output = parseQaOutput(input.output ?? "");
+      await assertNoSymlinks(projectRoot, path.join(projectRoot, output.directory));
+      const target = path.join(projectRoot, output.directory, output.basename);
       await assertNoSymlinks(projectRoot, target);
       await existingFile(target);
-      const args = extension === ".mp4"
+      const args = output.extension === ".mp4"
         ? ["qa", "--video", launcherPath(target), "--json"]
         : ["qa", launcherPath(target), "--json"];
       return { args: [args], outputPaths: [target] };
