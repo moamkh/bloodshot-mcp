@@ -1,0 +1,302 @@
+/// Precision. A silent studio exploded view of a compact rotor/bearing cartridge.
+/// Try --params, then --set duration_ms=9000ms, --set separation_ms=2400ms or --set camera_travel=1.0.
+namespace bloodshot.precision
+
+priv fn v(x: f32, y: f32, z: f32) -> bloodshot.V3 { bloodshot.v3(x, y, z) }
+priv fn p(radius: f32, height: f32) -> bloodshot.Profile3D { bloodshot.profile3d(radius, height) }
+
+priv const DURATION_MS: u64 = 9000
+priv const SEPARATION_MS: u64 = 2400
+priv const CAMERA_TRAVEL: f64 = 1.0
+priv const BALL_COUNT: u64 = 12
+priv const CAGE_TWIST: f32 = 0.16
+priv const AXIS: bloodshot.V3 = bloodshot.V3 { x: 1.0, y: 0.0, z: 0.0 }
+priv const CENTER: bloodshot.V3 = bloodshot.V3 { x: 0.0, y: 2.05, z: 0.0 }
+
+@derive(Copy)
+priv struct Settings {
+    duration_ms: u64
+    separation_ms: u64
+    camera_travel: f32
+}
+
+priv fn controls(mut params: bloodshot.FilmParams) -> Settings fails { bloodshot.Error } {
+    let duration_ms = params.time_ms(bloodshot.TimeParam {
+        name: "duration_ms", domain: .Edit, default_ms: DURATION_MS, min_ms: 4000, max_ms: 20000
+        help: "Total silent film duration; opening and closing holds each use ten percent"
+    })?
+    let separation_ms = params.time_ms(bloodshot.TimeParam {
+        name: "separation_ms", domain: .Edit, default_ms: SEPARATION_MS, min_ms: 600, max_ms: 6000
+        help: "Duration of each staggered separation/reassembly, capped to preserve the innards hold"
+    })?
+    let camera_travel = params.float(bloodshot.FloatParam {
+        name: "camera_travel", domain: .Camera, initial: CAMERA_TRAVEL, min: 0.85, max: 1.25
+        help: "Scale of the camera pullback and lateral aim travel"
+    })?
+    Settings { duration_ms, separation_ms, camera_travel: camera_travel.to_f32() }
+}
+
+// Three scalar timings plus eleven MeshIds: 56 bytes, below the Copy cap.
+@derive(Copy)
+pub struct Table {
+    priv duration_s: f32
+    priv separation_s: f32
+    priv camera_travel: f32
+    priv housing: bloodshot.MeshId
+    priv housing_detail: bloodshot.MeshId
+    priv seal: bloodshot.MeshId
+    priv race: bloodshot.MeshId
+    priv cage: bloodshot.MeshId
+    priv ball: bloodshot.MeshId
+    priv hub: bloodshot.MeshId
+    priv collar: bloodshot.MeshId
+    priv spindle: bloodshot.MeshId
+    priv sweep: bloodshot.MeshId
+    priv card: bloodshot.MeshId
+}
+
+priv fn gunmetal() -> bloodshot.Material3D {
+    bloodshot.Material3D { albedo: v(0.075, 0.090, 0.105), metallic: 0.88, roughness: 0.27 }
+}
+
+priv fn silver() -> bloodshot.Material3D {
+    bloodshot.Material3D { albedo: v(0.62, 0.68, 0.73), metallic: 1.0, roughness: 0.24 }
+}
+
+priv fn steel() -> bloodshot.Material3D {
+    bloodshot.Material3D { albedo: v(0.76, 0.81, 0.85), metallic: 1.0, roughness: 0.12 }
+}
+
+priv fn brass() -> bloodshot.Material3D {
+    bloodshot.Material3D { albedo: v(0.58, 0.34, 0.095), metallic: 0.92, roughness: 0.23 }
+}
+
+priv fn copper() -> bloodshot.Material3D {
+    bloodshot.Material3D { albedo: v(0.72, 0.19, 0.052), metallic: 0.78, roughness: 0.25 }
+}
+
+priv fn housing_mesh() -> bloodshot.Mesh3D {
+    bloodshot.Mesh3D.ring(1.23, 1.60, 0.88, 0.06, 96)
+}
+
+priv fn housing_details() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    for i in 0..16u64 {
+        let a = std.f32.TAU * i.to_f32() / 16.0
+        let at = v(1.42 * std.f32.cos(a), 0.449, 1.42 * std.f32.sin(a))
+        m.push_mesh(bloodshot.Mesh3D.cylinder(0.045, 0.016, 16, true), bloodshot.Transform3D.at(at))
+    }
+    m
+}
+
+priv fn cage_mesh() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    m.push_mesh(
+        bloodshot.Mesh3D.ring(0.86, 1.15, 0.04, 0.008, 72),
+        bloodshot.Transform3D.at(v(0.0, -0.215, 0.0))
+    )
+    m.push_mesh(
+        bloodshot.Mesh3D.ring(0.86, 1.15, 0.04, 0.008, 72),
+        bloodshot.Transform3D.at(v(0.0, 0.215, 0.0))
+    )
+    for i in 0..BALL_COUNT {
+        let a = std.f32.TAU * (i.to_f32() + 0.5) / BALL_COUNT.to_f32()
+        let at = v(std.f32.cos(a), 0.0, std.f32.sin(a))
+        m.push_mesh(bloodshot.Mesh3D.cylinder(0.032, 0.39, 12, true), bloodshot.Transform3D.at(at))
+    }
+    m
+}
+
+priv fn spindle_mesh() -> bloodshot.Mesh3D {
+    bloodshot.Mesh3D.lathe([
+        p(0.0, -0.68), p(0.22, -0.68), p(0.25, -0.65), p(0.25, -0.46)
+        p(0.28, -0.43), p(0.28, 0.43), p(0.25, 0.46), p(0.25, 0.65)
+        p(0.22, 0.68), p(0.0, 0.68)
+    ], 64)
+}
+
+priv fn axis_point(x: f32) -> bloodshot.V3 { CENTER.add(AXIS.mul(x)) }
+
+priv fn ease(u: f32) -> f32 {
+    bloodshot.ease_at(
+        bloodshot.Ease.Bezier { x1: 0.38, y1: 0.0, x2: 0.4, y2: 1.0 },
+        ui.clamp01(u)
+    )
+}
+
+priv fn motion_amount(t: f32, duration: f32, separation: f32, stagger: f32) -> f32 {
+    let hold = duration * 0.1
+    let travel = separation * 0.78
+    let opening = ease((t - hold - stagger * separation) / travel)
+    let close_start = duration - hold - separation + (0.22 - stagger) * separation
+    let closing = ease((t - close_start) / travel)
+    opening * (1.0 - closing)
+}
+
+priv fn part_pose(base: f32, exploded: f32, amount: f32, twist: f32) -> bloodshot.Transform3D {
+    let x = base + (exploded - base) * amount
+    bloodshot.Transform3D.align_y(axis_point(x), AXIS).rotated_about(AXIS, amount * twist)
+}
+
+priv fn place_part(
+    mut s: bloodshot.Scene3D, mesh: bloodshot.MeshId, mat: bloodshot.Material3D,
+    t: f32, close_t: f32, duration: f32, separation: f32,
+    base: f32, exploded: f32, stagger: f32, twist: f32
+) {
+    let a = motion_amount(t, duration, separation, stagger)
+    let b = motion_amount(close_t, duration, separation, stagger)
+    s.moving_instance_trs(mesh, part_pose(base, exploded, a, twist), part_pose(base, exploded, b, twist), mat)
+}
+
+priv fn ball_pose(amount: f32, index: u64) -> bloodshot.Transform3D {
+    let a = std.f32.TAU * index.to_f32() / BALL_COUNT.to_f32() + CAGE_TWIST * amount
+    let radial = v(0.0, std.f32.cos(a), std.f32.sin(a))
+    bloodshot.Transform3D.at(axis_point(0.02 * amount).add(radial))
+}
+
+priv fn camera(r: Table, t: f32) -> bloodshot.Camera3D {
+    let amount = motion_amount(t, r.duration_s, r.separation_s, 0.0)
+    let travel = amount * r.camera_travel
+    let drift = (ease(t / r.duration_s) - 0.5) * r.camera_travel
+    let near = CENTER.add(v(4.85, 2.8, 6.6))
+    let far = CENTER.add(v(4.2, 3.2, 10.1))
+    let eye = near.lerp(far, travel).add(v(1.7 * drift, 0.68 * drift, -0.5 * drift))
+    let aim = axis_point(0.0 + 0.83 * travel).add(v(0.0, -0.02, 0.0))
+    bloodshot.Camera3D.photograph(eye, aim, aim.sub(eye).length(), 0.024, 0.050, 8.0)
+}
+
+priv fn expose(r: Table, mut s: bloodshot.Scene3D, open: bloodshot.Camera3D, close: bloodshot.Camera3D, t: f32, close_t: f32) {
+    s.begin_shutter(open, close, bloodshot.Trace3D {
+        spp: 32u32, bounces: 4u32, sample_key: .Some(439u64)
+        denoise_passes: 3u32, coverage_filter: 0.62
+        environment: v(0.055, 0.07, 0.09), exposure: 1.35
+        hdri: bloodshot.Environment3D { studio: true, strength: 0.45, probability: 0.25 }
+    })
+
+    place_part(mut s, r.housing, gunmetal(), t, close_t, r.duration_s, r.separation_s, 0.0, -1.85, 0.03, -0.045)
+    place_part(mut s, r.housing_detail, silver(), t, close_t, r.duration_s, r.separation_s, 0.0, -1.85, 0.03, -0.045)
+    place_part(mut s, r.seal, copper(), t, close_t, r.duration_s, r.separation_s, -0.49, -2.70, 0.0, 0.0)
+    place_part(mut s, r.seal, copper(), t, close_t, r.duration_s, r.separation_s, 0.49, 1.45, 0.15, 0.0)
+    place_part(mut s, r.race, silver(), t, close_t, r.duration_s, r.separation_s, -0.34, -0.90, 0.06, -0.06)
+    place_part(mut s, r.race, silver(), t, close_t, r.duration_s, r.separation_s, 0.34, 0.82, 0.12, 0.06)
+
+    let cage_open = motion_amount(t, r.duration_s, r.separation_s, 0.09)
+    let cage_close = motion_amount(close_t, r.duration_s, r.separation_s, 0.09)
+    s.moving_instance_trs(
+        r.cage,
+        part_pose(0.0, 0.02, cage_open, CAGE_TWIST),
+        part_pose(0.0, 0.02, cage_close, CAGE_TWIST),
+        brass()
+    )
+    for i in 0..BALL_COUNT {
+        s.moving_instance_trs(r.ball, ball_pose(cage_open, i), ball_pose(cage_close, i), steel())
+    }
+
+    place_part(mut s, r.hub, gunmetal(), t, close_t, r.duration_s, r.separation_s, 0.0, 2.05, 0.17, -0.08)
+    place_part(mut s, r.collar, silver(), t, close_t, r.duration_s, r.separation_s, 0.34, 2.80, 0.20, 0.10)
+    place_part(mut s, r.spindle, silver(), t, close_t, r.duration_s, r.separation_s, 0.0, 3.65, 0.22, 0.04)
+
+    s.instance(r.sweep, bloodshot.Transform3D {}, bloodshot.Material3D {
+        albedo: v(0.035, 0.047, 0.060), roughness: 0.76
+    })
+    let target = axis_point(0.4)
+    let up = v(0.0, 1.0, 0.0)
+    s.area_light(r.card, v(-3.8, 6.7, 4.0), target, up, 4.2, 3.8, v(185.0, 164.0, 140.0))
+    s.area_light(r.card, v(5.5, 4.4, 5.0), target, up, 4.8, 4.0, v(90.0, 104.0, 124.0))
+    s.area_light(r.card, v(1.0, 5.2, -4.5), target, up, 3.6, 2.2, v(125.0, 155.0, 190.0))
+}
+
+impl bloodshot.Painter for Table {
+    fn draw(r: Table, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+        v.stack("precision", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut _v =>
+            let t = bloodshot.secs(sample.t_ns)
+            let close_t = t + stage.shutter_s
+            expose(r, mut stage.scene3d, camera(r, t), camera(r, close_t), t, close_t)
+            stage.set_cinema_grade(bloodshot.gpu.CinemaGrade {
+                log_contrast: 1.04, bloom_threshold: 1.55, bloom_intensity: 0.025
+                bloom_radius_px: 16.0, vignette: 0.14
+            })
+        }
+    }
+}
+
+priv fn film(settings: Settings) -> bloodshot.Scene<Table> fails { bloodshot.Error } {
+    let separation_ms = std.num.min<u64>(settings.separation_ms, settings.duration_ms * 35u64 / 100u64)
+    let g = bloodshot.Geometry3D {}
+    let table = Table {
+        duration_s: bloodshot.secs(bloodshot.ms(settings.duration_ms))
+        separation_s: bloodshot.secs(bloodshot.ms(separation_ms))
+        camera_travel: settings.camera_travel
+        housing: g.add(housing_mesh())
+        housing_detail: g.add(housing_details())
+        seal: g.add(bloodshot.Mesh3D.ring(1.20, 1.51, 0.06, 0.012, 96))
+        race: g.add(bloodshot.Mesh3D.ring(0.71, 1.18, 0.12, 0.018, 96))
+        cage: g.add(cage_mesh())
+        ball: g.add(bloodshot.Mesh3D.sphere(0.17, 2))
+        hub: g.add(bloodshot.Mesh3D.ring(0.32, 0.66, 0.44, 0.025, 80))
+        collar: g.add(bloodshot.Mesh3D.ring(0.30, 0.68, 0.12, 0.018, 80))
+        spindle: g.add(spindle_mesh())
+        sweep: g.add(bloodshot.Mesh3D.cyclorama(100.0, 10.0, -8.0, 3.6, 12.0))
+        card: g.add(bloodshot.Mesh3D.panel())
+    }
+    let hold_ms = settings.duration_ms / 10u64
+    let seq = bloodshot.Seq.new()
+    let _ = seq.beat("Opening hold")
+    seq.seek(bloodshot.ms(hold_ms))
+    let _ = seq.beat("Separate")
+    seq.seek(bloodshot.ms(hold_ms + separation_ms))
+    let _ = seq.beat("Innards")
+    seq.seek(bloodshot.ms(settings.duration_ms - hold_ms - separation_ms))
+    let _ = seq.beat("Reassemble")
+    seq.seek(bloodshot.ms(settings.duration_ms - hold_ms))
+    let _ = seq.beat("Closing hold")
+    seq.seek(bloodshot.ms(settings.duration_ms))
+    bloodshot.Scene<Table> {
+        title: "Precision", duration_ns: bloodshot.ms(settings.duration_ms), rig: move table, geometry: move g
+        spec: bloodshot.CanvasSpec.hd1080p60(), tl: seq.compile_timeline()?, audio: []
+    }
+}
+
+priv fn default_settings() -> Settings {
+    Settings {
+        duration_ms: DURATION_MS
+        separation_ms: SEPARATION_MS
+        camera_travel: CAMERA_TRAVEL.to_f32()
+    }
+}
+
+priv fn is_default(s: Settings) -> bool {
+    let d = default_settings()
+    s.duration_ms == d.duration_ms && s.separation_ms == d.separation_ms && s.camera_travel == d.camera_travel
+}
+
+/// Build Precision with default parameter values.
+pub fn precision_scene() -> bloodshot.Scene<Table> fails { bloodshot.Error } {
+    film(default_settings())?
+}
+
+priv fn bind_controls(mut p: bloodshot.FilmParams) -> Result<Settings, bloodshot.Error> {
+    try { .Ok(controls(mut p)?) } catch { e => .Err(e) }
+}
+
+priv fn build_film(s: Settings) -> Result<bloodshot.Scene<Table>, bloodshot.Error> {
+    try {
+        .Ok(if is_default(s) { precision_scene()? } else { film(s)? })
+    } catch {
+        e => .Err(e)
+    }
+}
+
+/// Run Precision with explicit film CLI arguments.
+pub fn run(args: Vec<str>) -> u8 needs {
+    std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Stdio, std.sys.Clock,
+    ui.WindowHost, bloodshot.Host, bloodshot.TextHost
+} {
+    bloodshot.run_parametric_cli(args, bind_controls, build_film)
+}
+
+pub fn main() -> u8 {
+    provide { bloodshot.FilmHost } {
+        run(std.os.args())
+    }
+}

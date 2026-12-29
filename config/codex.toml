@@ -1,0 +1,5 @@
+[mcp_servers.bloodshot]
+command = "node"
+args = ["E:/BloodShot/bloodshot-mcp/dist/index.js"]
+cwd = "E:/BloodShot/bloodshot-mcp"
+env = { BLOODSHOT_ROOT = "E:/BloodShot/engine", BLOODSHOT_WORKSPACE = "E:/BloodShot/workspace", BLOOD_CC = "E:/BloodShot/tools/llvm/bin/clang.exe", BLOOD_CACHE_DIR = "E:/BloodShot/cache/blood", TEMP = "E:/BloodShot/cache/temp", TMP = "E:/BloodShot/cache/temp", BLOOD_JOBS = "1", BLOOD_THREADS = "2" }
